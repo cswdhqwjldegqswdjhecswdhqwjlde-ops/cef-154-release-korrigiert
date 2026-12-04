@@ -31,9 +31,6 @@ jobs:
         run: |
           Write-Host "Speicherplatz vor Bereinigung:"
           Get-PSDrive -PSProvider FileSystem
-          # WICHTIG:
-          # - C:\Program Files\PowerShell NICHT löschen (Expand-Archive für setup-python)
-          # - C:\Program Files\Git NICHT löschen (git wird im Setup-Schritt benötigt)
           $pathsToRemove = @(
             "C:\ProgramData\chocolatey",
             "C:\Program Files\dotnet",
@@ -137,7 +134,7 @@ jobs:
           $sdkVersion = $preferred.Name
           $sdkInclude = Join-Path $sdkRoot "Include\$sdkVersion\um"
           if (-not (Test-Path $sdkInclude)) {
-            throw "Das ausgewählte SDK $sdkVersion enthält kein Include\um-Verzeichnis."
+            throw "Das ausgewaehlte SDK $sdkVersion enthaelt kein Include\um-Verzeichnis."
           }
           Write-Host "Verwende Windows SDK: $sdkVersion"
 
@@ -191,7 +188,6 @@ jobs:
           $env:GN_DEFINES = 'proprietary_codecs=true ffmpeg_branding=Chrome use_cef_sandbox=true symbol_level=0 enable_nacl=false use_thin_lto=false concurrent_links=1 cc_wrapper="sccache"'
           $env:NINJA_JOBS = "4"
 
-          # sccache Server vorab sauber starten
           sccache --start-server
 
           $sdkVersion = $env:WindowsSDKVersion.TrimEnd('\')
@@ -215,14 +211,15 @@ jobs:
           $env:WindowsSdkVerBinPath  = "$sdkRoot\bin\$sdkVersion\"
 
           $tempBat = Join-Path $env:TEMP "load_vs_env.bat"
-          @"
-          @echo off
-          set WindowsSDKVersion=$sdkVersion\
-          set VSCMD_ARG_WINSDK=$sdkVersion
-          call "$vcvarsall" amd64 $sdkVersion
-          if errorlevel 1 exit /b 1
-          set
-          "@ | Set-Content -Path $tempBat -Encoding ASCII
+          $batLines = @(
+            "@echo off",
+            "set WindowsSDKVersion=$sdkVersion\",
+            "set VSCMD_ARG_WINSDK=$sdkVersion",
+            "call `"$vcvarsall`" amd64 $sdkVersion",
+            "if errorlevel 1 exit /b 1",
+            "set"
+          )
+          $batLines | Set-Content -Path $tempBat -Encoding ASCII
 
           $envVars = cmd /c "`"$tempBat`""
           if ($LASTEXITCODE -ne 0) {
@@ -230,10 +227,10 @@ jobs:
           }
 
           foreach ($line in $envVars) {
-if ($line -match '^([^=]+)=(.*)$') {
-$name  = $matches[1]
-$value = $matches[2]
-if ($name -notin @("PROMPT", "TERM")) {
+            if ($line -match '^([^=]+)=(.*)$') {
+              $name  = $matches[1]
+              $value = $matches[2]
+              if ($name -notin @("PROMPT", "TERM")) {
 Set-Item -Path "env:$name" -Value $value -ErrorAction SilentlyContinue
 }
 }
@@ -254,7 +251,7 @@ $testInclude = "$sdkRoot\Include$sdkVersion\um"
 if (-not (Test-Path $testInclude)) {
 throw "Kritischer Fehler: $testInclude existiert nicht!"
 }
-Write-Host "Korrektes SDK Include-Verzeichnis bestätigt: $testInclude"
+Write-Host "Korrektes SDK Include-Verzeichnis bestaetigt: $testInclude"
 & cl.exe 2>&1 | Select-Object -First 3
 python "$wd\automate-git.py" --download-dir="$wd\source"
 --depot-tools-dir="$wd\depot_tools" --branch=8037
@@ -288,9 +285,6 @@ Copy-Item "$($dir.FullName)*" $stage -Recurse -Force
 New-Item -ItemType Directory -Force -Path "$stage\wrappers\static_MT", "$stage\wrappers\dynamic_MD" | Out-Null
 Copy-Item "$wd\out_mt\libcef_dll_wrapper\Release\libcef_dll_wrapper.lib" "$stage\wrappers\static_MT"
 Copy-Item "$wd\out_md\libcef_dll_wrapper\Release\libcef_dll_wrapper.lib" "$stage\wrappers\dynamic_MD"
-# ============================================================
-# ZWISCHENBEREINIGUNG: Platz für 7z freigeben
-# ============================================================
 Write-Host "Loesche CMake-Build-Ordner (werden nicht mehr benoetigt)..."
 Remove-Item -Path "$wd\out_mt" -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -Path "$wd\out_md" -Recurse -Force -ErrorAction SilentlyContinue
