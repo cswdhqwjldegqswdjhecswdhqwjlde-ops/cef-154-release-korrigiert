@@ -227,11 +227,12 @@ jobs:
           }
 
           foreach ($line in $envVars) {
-            if ($line -match '^([^=]+)=(.*)$') {
-              $varName  = $matches[1]
-              $varValue = $matches[2]
-              if ($varName -ne "PROMPT" -and $varName -ne "TERM") {
-Set-Item -Path "env:$varName" -Value $varValue -ErrorAction SilentlyContinue
+            $eqIdx = $line.IndexOf('=')
+            if ($eqIdx -gt 0) {
+              $k = $line.Substring(0, $eqIdx)
+              $v = $line.Substring($eqIdx + 1)
+if ($k -ne 'PROMPT' -and $k -ne 'TERM') {
+[System.Environment]::SetEnvironmentVariable($k, $v, 'Process')
 }
 }
 }
