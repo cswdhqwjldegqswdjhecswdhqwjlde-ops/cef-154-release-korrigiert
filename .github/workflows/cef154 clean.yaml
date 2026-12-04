@@ -1,160 +1,126 @@
-name: cef154release statisch dynamisch
-on:
-  workflow_dispatch:
-permissions:
-  contents: write
-jobs:
-  release:
-    runs-on: windows-2025
-    timeout-minutes: 360
-    env:
-      WORK_DIR: C:\b
-      DEPOT_TOOLS_WIN_TOOLCHAIN: "0"
-      CEF_USE_GN: "1"
-      GN_DEFINES: "proprietary_codecs=true ffmpeg_branding=Chrome use_cef_sandbox=true symbol_level=0 enable_nacl=false use_thin_lto=false concurrent_links=1 cc_wrapper=\"sccache\""
-      GYP_MSVS_VERSION: "2026"
-      GCLIENT_KILL_GIT_FETCH_AFTER: "300"
-      GCLIENT_VERBOSE: "1"
-      SCCACHE_GHA_ENABLED: "true"
-      SCCACHE_IDLE_TIMEOUT: "0"
-    steps:
-      - uses: actions/checkout@v4
-      - name: Setup sccache
-        uses: mozilla-actions/sccache-action@v0.0.11
-      - name: Free Disk Space (aggressive)
-        shell: pwsh
-        run: |
-          Get-PSDrive -PSProvider FileSystem
-          $paths = @("C:\ProgramData\chocolatey","C:\Program Files\dotnet","C:\Program Files (x86)\Android","C:\Android","C:\Program Files\PostgreSQL","C:\Program Files\MySQL","C:\Program Files\MongoDB","C:\msys64","C:\Strawberry","C:\Program Files\Google","C:\Program Files\Mozilla Firefox","C:\hostedtoolcache","C:\Program Files\Microsoft","C:\Program Files (x86)\Microsoft","C:\Program Files\Microsoft SDKs","C:\Program Files\Azure","C:\Program Files (x86)\Azure","C:\ProgramData\Package Cache","C:\ProgramData\Microsoft","C:\Program Files\nodejs","C:\Program Files\Java","$env:USERPROFILE\AppData\Local\Microsoft\Edge","$env:USERPROFILE\AppData\Local\Google","$env:USERPROFILE\.gradle","$env:USERPROFILE\.nuget","$env:USERPROFILE\.cargo","$env:USERPROFILE\AppData\Local\Temp")
-          foreach ($p in $paths) { if (Test-Path $p) { Remove-Item -Path $p -Recurse -Force -ErrorAction SilentlyContinue } }
-          Get-PSDrive -PSProvider FileSystem
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-          architecture: 'x64'
-      - name: Install Windows SDK 10.0.28000 (if missing)
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $sdkVersion = "10.0.28000.0"
-          $sdkRoot = "${env:ProgramFiles(x86)}\Windows Kits\10"
-          $sdkCheck = Join-Path $sdkRoot "Include\$sdkVersion\um"
-          if (-not (Test-Path $sdkCheck)) {
-            $installerPath = "$env:TEMP\winsdksetup.exe"
-            Invoke-WebRequest -Uri "https://microsoft.com" -OutFile $installerPath -ErrorAction Stop
-            $proc = Start-Process -FilePath $installerPath -ArgumentList "/features OptionId.DesktopCPPx64 OptionId.DesktopCPPx86 OptionId.DesktopCPPArm64 OptionId.WindowsDesktopDebuggers OptionId.UWPCPP OptionId.SigningTools /q /norestart /ceip off" -PassThru -Wait
-            if ($proc.ExitCode -ne 0) { throw "winsdksetup.exe exit $($proc.ExitCode)" }
+)) {
+            $buildDir = Join-Path $buildRoot $runtime.Name
+
+            & $cmake.Source -S $cefDir.FullName -B $buildDir `
+              -G "Visual Studio 17 2022" -A x64 `
+              -DUSE_SANDBOX=ON `
+              -DCMAKE_POLICY_DEFAULT_CMP0091=NEW `
+              "-DCMAKE_MSVC_RUNTIME_LIBRARY=$($runtime.Value)"
+
+            if ($LASTEXITCODE -ne 0) {
+              throw "CMake configure failed for $($runtime.Name)."
+            }
+
+            & $cmake.Source --build $buildDir --config Release --target libcef_dll_wrapper --parallel 4
+            if ($LASTEXITCODE -ne 0) {
+              throw "Wrapper build failed for $($runtime.Name)."
+            }
+
+            $lib = Get-ChildItem -Path $buildDir -Filter "libcef_dll_wrapper.lib" -Recurse |
+              Select-Object -First 1
+
+            if (-not $lib) {
+              throw "libcef_dll_wrapper.lib was not produced for $($runtime.Name)."
+            }
+
+            Copy-Item $lib.FullName (Join-Path $wrapperRoot "$($runtime.Name).lib") -Force
           }
-          if (-not (Test-Path $sdkCheck)) { throw "SDK $sdkVersion nicht gefunden unter $sdkCheck" }
-      - name: Setup VS Developer Environment (Dynamic SDK Detection)
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $installPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if (-not $installPath -or -not (Test-Path $installPath)) { $installPath = "C:\Program Files\Microsoft Visual Studio\18\Enterprise" }
-          $sdkRoot = "${env:ProgramFiles(x86)}\Windows Kits\10"
-          $candidates = Get-ChildItem -Path (Join-Path $sdkRoot "Include") -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^10\.0\.\d+\.\d+$' } | Sort-Object { [version]$_.Name } -Descending
-          if (-not $candidates) { throw "Keine Windows SDK-Version gefunden." }
-          $preferred = $candidates | Where-Object { $_.Name -like '10.0.28000.*' } | Select-Object -First 1
-          if (-not $preferred) { $preferred = $candidates | Select-Object -First 1 }
-          $sdkVersion = $preferred.Name
-          if (-not (Test-Path (Join-Path $sdkRoot "Include\$sdkVersion\um"))) { throw "Kein Include\um in $sdkVersion" }
-          if (-not (Test-Path (Join-Path $sdkRoot "Include\10.0.28000.0"))) { throw "SDK 10.0.28000.0 fehlt." }
-          "GYP_MSVS_OVERRIDE_PATH=$installPath","WindowsSDKVersion=$sdkVersion\","WindowsSdkDir=$sdkRoot\","UCRTVersion=$sdkVersion","UniversalCRTSdkDir=$sdkRoot\","VSCMD_ARG_WINSDK=$sdkVersion" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-      - name: Setup
+
+          "CEF_BINARY_DIR=$($cefDir.FullName)" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Package and split into 1.8 GB parts
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $wd = $env:WORK_DIR
-          New-Item -ItemType Directory -Force -Path $wd | Out-Null
-          git config --global core.longpaths true
-          git config --global core.autocrlf false
-          git config --global core.filemode false
-          git config --global core.fscache true
-          git config --global core.preloadindex true
-          Invoke-WebRequest -Uri "https://googleapis.com" -OutFile "$wd\dt.zip"
-          Expand-Archive -Path "$wd\dt.zip" -DestinationPath "$wd\depot_tools" -Force
-          Invoke-WebRequest -Uri "https://bitbucket.org" -OutFile "$wd\automate-git.py"
-      - name: Build
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $wd = $env:WORK_DIR
-          $env:PATH = "$wd\depot_tools;$env:PATH"
-          $env:GN_DEFINES = 'proprietary_codecs=true ffmpeg_branding=Chrome use_cef_sandbox=true symbol_level=0 enable_nacl=false use_thin_lto=false concurrent_links=1 cc_wrapper="sccache"'
-          $env:NINJA_JOBS = "4"
-          sccache --start-server
-          $sdkVersion = $env:WindowsSDKVersion.TrimEnd('\')
-          $sdkRoot = "${env:ProgramFiles(x86)}\Windows Kits\10"
-          $vcvarsall = Join-Path $env:GYP_MSVS_OVERRIDE_PATH "VC\Auxiliary\Build\vcvarsall.bat"
-          if (-not (Test-Path $vcvarsall)) { throw "vcvarsall.bat nicht gefunden: $vcvarsall" }
-          $env:WindowsSDKVersion = "$sdkVersion\"
-          $env:WindowsSdkDir = "$sdkRoot\"
-          $env:UCRTVersion = $sdkVersion
-          $env:UniversalCRTSdkDir = "$sdkRoot\"
-          $env:VSCMD_ARG_WINSDK = $sdkVersion
-          $env:WindowsSdkVerBinPath = "$sdkRoot\bin\$sdkVersion\"
-          $tempBat = Join-Path $env:TEMP "load_vs_env.bat"
-          @("@echo off","set WindowsSDKVersion=$sdkVersion\","set VSCMD_ARG_WINSDK=$sdkVersion","call `"$vcvarsall`" amd64 $sdkVersion","if errorlevel 1 exit /b 1","set") | Set-Content -Path $tempBat -Encoding ASCII
-          $envVars = cmd /c "`"$tempBat`""
-          if ($LASTEXITCODE -ne 0) { throw "vcvarsall.bat Exit $LASTEXITCODE" }
-          foreach ($line in $envVars) { if ($line -match '^([^=]+)=(.*)$' -and $matches[1] -notin @('PROMPT','TERM')) { [System.Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process') } }
-          $env:WindowsSDKVersion = "$sdkVersion\"
-          $env:WindowsSdkDir = "$sdkRoot\"
-          $env:UCRTVersion = $sdkVersion
-          $env:UniversalCRTSdkDir = "$sdkRoot\"
-          $env:VSCMD_ARG_WINSDK = $sdkVersion
-          if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) { throw "cl.exe nicht gefunden!" }
-          if (-not (Test-Path "$sdkRoot\Include\$sdkVersion\um")) { throw "SDK Include fehlt!" }
-          & cl.exe 2>&1 | Select-Object -First 3
-          python "$wd\automate-git.py" --download-dir="$wd\source" --depot-tools-dir="$wd\depot_tools" --branch=8037 --x64-build --no-debug-build --no-chromium-history --force-build --build-target="cefclient"
-      - name: Show sccache stats
+          $stage = Join-Path $wd "stage_release"
+          $out = Join-Path $wd "release_parts"
+
+          Remove-Item $stage, $out -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $stage, $out | Out-Null
+
+          Copy-Item -Path (Join-Path $env:CEF_BINARY_DIR "*") -Destination $stage -Recurse -Force
+
+          $wrapperDest = Join-Path $stage "wrappers"
+          New-Item -ItemType Directory -Force -Path $wrapperDest | Out-Null
+          Copy-Item (Join-Path $wd "wrapper_libs\*") $wrapperDest -Force
+
+          @(
+            "CEF version: 154"
+            "Chromium branch: 8037"
+            "Architecture: Windows x64"
+            "Configuration: Release"
+            "Codecs: proprietary_codecs=true, ffmpeg_branding=Chrome (H.264/AAC enabled)"
+            "Sandbox: use_cef_sandbox=true; USE_SANDBOX=ON"
+            "Wrapper static_MT.lib: /MT"
+            "Wrapper dynamic_MD.lib: /MD"
+            "Archive format: 7z multi-volume"
+            "Maximum volume size: 1.8 GB"
+          ) | Set-Content -Path (Join-Path $stage "BUILD_INFO.txt") -Encoding utf8
+
+          $sevenZip = Get-Command 7z.exe -ErrorAction SilentlyContinue
+          if (-not $sevenZip) {
+            $sevenZip = Get-Command 7zz.exe -ErrorAction SilentlyContinue
+          }
+          if (-not $sevenZip) {
+            throw "7-Zip command-line executable (7z.exe or 7zz.exe) was not found."
+          }
+
+          $archive = Join-Path $out "CEF_154_RELEASE.7z"
+          & $sevenZip.Source a -t7z -mx=1 -v1800m $archive (Join-Path $stage "*")
+          if ($LASTEXITCODE -ne 0) {
+            throw "Creating the split 7z archive failed."
+          }
+
+          $parts = Get-ChildItem -Path $out -File
+          if (-not $parts -or $parts.Count -lt 1) {
+            throw "No archive parts were created."
+          }
+
+          foreach ($part in $parts) {
+            if ($part.Length -gt 1800MB) {
+              throw "Archive part exceeds 1.8 GB: $($part.Name)"
+            }
+          }
+
+          Write-Host "Created archive parts:"
+          $parts | Select-Object Name, Length | Format-Table -AutoSize
+
+      - name: Show sccache statistics
         if: always()
         shell: pwsh
-        run: sccache --show-stats
-      - name: Package
-        shell: pwsh
         run: |
-          $ErrorActionPreference = "Stop"
-          $wd = $env:WORK_DIR
-          $root = "$wd\source\chromium\src\cef\binary_distrib"
-          $dir = Get-ChildItem $root -Directory | Where-Object { $_.Name -like "cef_binary*windows64*" -and $_.Name -notlike "*_minimal*" } | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-          if (-not $dir) { throw "No CEF binary_distrib directory found" }
-          cmake -S $dir.FullName -B "$wd\out_mt" -G "Visual Studio 18 2026" -A x64 -DCEF_RUNTIME_LIBRARY_FLAG=/MT -DUSE_SANDBOX=ON
-          cmake --build "$wd\out_mt" --config Release --target libcef_dll_wrapper --parallel
-          cmake -S $dir.FullName -B "$wd\out_md" -G "Visual Studio 18 2026" -A x64 -DCEF_RUNTIME_LIBRARY_FLAG=/MD -DUSE_SANDBOX=ON
-          cmake --build "$wd\out_md" --config Release --target libcef_dll_wrapper --parallel
-          $stage = "$wd\stage_rel"
-          $out = "$wd\rel_packages"
-          New-Item -ItemType Directory -Force -Path $stage, $out | Out-Null
-          Copy-Item "$($dir.FullName)\*" $stage -Recurse -Force
-          New-Item -ItemType Directory -Force -Path "$stage\wrappers\static_MT", "$stage\wrappers\dynamic_MD" | Out-Null
-          Copy-Item "$wd\out_mt\libcef_dll_wrapper\Release\libcef_dll_wrapper.lib" "$stage\wrappers\static_MT\"
-          Copy-Item "$wd\out_md\libcef_dll_wrapper\Release\libcef_dll_wrapper.lib" "$stage\wrappers\dynamic_MD\"
-          Remove-Item -Path "$wd\out_mt", "$wd\out_md", "$wd\source\chromium\src\out", "$wd\depot_tools\.cipd_bin" -Recurse -Force -ErrorAction SilentlyContinue
-          Remove-Item -Path "$wd\depot_tools\bootstrap-*" -Recurse -Force -ErrorAction SilentlyContinue
-          Get-PSDrive -PSProvider FileSystem
-          @("CEF 154 Release Package","libcef.dll : /MD (dynamic CRT)","Sandbox    : enabled","Codecs     : H.264 + AAC","Wrapper static_MT  = /MT","Wrapper dynamic_MD = /MD") | Set-Content -Path "$stage\README_RUNTIME.txt" -Encoding UTF8
-          7z a -tzip -mx=1 -v1800m "$out\CEF_154_RELEASE.zip" "$stage\*"
-      - uses: actions/upload-artifact@v4
+          sccache --show-stats
+
+      - name: Upload release parts
+        uses: actions/upload-artifact@v4
         with:
-          name: cef-release
-path: ${{ env.WORK_DIR }}\rel_packages*
-publish:
-runs-on: windows-2025
-needs: [release]
-steps:
-- uses: actions/download-artifact@v4
-with:
-name: cef-release
-path: artifacts/release
-- name: Create Release
-uses: softprops/action-gh-release@v2
-with:
-tag_name: cef-154-release-${{ github.run_number }}
-name: CEF 154 Release
-files: artifacts/release/*
-env:
-GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          name: cef-154-release-parts
+          path: C:\b\release_parts\*
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    runs-on: windows-2025
+    needs: release
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download release parts
+        uses: actions/download-artifact@v4
+        with:
+          name: cef-154-release-parts
+          path: artifacts/release
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: cef-154-release-${{ github.run_number }}
+          name: CEF 154 Release ${{ github.run_number }}
+          draft: false
+          prerelease: false
+          files: artifacts/release/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
