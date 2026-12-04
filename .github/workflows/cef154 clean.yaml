@@ -100,11 +100,7 @@ jobs:
           @("@echo off","set WindowsSDKVersion=$sdkVersion\","set VSCMD_ARG_WINSDK=$sdkVersion","call `"$vcvarsall`" amd64 $sdkVersion","if errorlevel 1 exit /b 1","set") | Set-Content -Path $tempBat -Encoding ASCII
           $envVars = cmd /c "`"$tempBat`""
           if ($LASTEXITCODE -ne 0) { throw "vcvarsall.bat Exit $LASTEXITCODE" }
-          foreach ($line in $envVars) {
-            if ($line -match '^([^=]+)=(.*)$' -and $matches[1] -notin @('PROMPT','TERM')) {
-              [System.Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process')
-            }
-          }
+          foreach ($line in $envVars) { if ($line -match '^([^=]+)=(.*)$' -and $matches[1] -notin @('PROMPT','TERM')) { [System.Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process') } }
           $env:WindowsSDKVersion = "$sdkVersion\"
           $env:WindowsSdkDir = "$sdkRoot\"
           $env:UCRTVersion = $sdkVersion
@@ -143,8 +139,8 @@ jobs:
           @("CEF 154 Release Package","libcef.dll : /MD (dynamic CRT)","Sandbox    : enabled","Codecs     : H.264 + AAC","Wrapper static_MT  = /MT","Wrapper dynamic_MD = /MD") | Set-Content -Path "$stage\README_RUNTIME.txt" -Encoding UTF8
           7z a -tzip -mx=1 -v1800m "$out\CEF_154_RELEASE.zip" "$stage\*"
       - uses: actions/upload-artifact@v4
-with:
-name: cef-release
+        with:
+          name: cef-release
 path: ${{ env.WORK_DIR }}\rel_packages*
 publish:
 runs-on: windows-2025
