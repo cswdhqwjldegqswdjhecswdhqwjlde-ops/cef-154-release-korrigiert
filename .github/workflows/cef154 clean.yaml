@@ -1,4 +1,228 @@
-)) {
+name: CEF 154 Release (H.264/AAC, Sandbox, MT/MD)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cef-154-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-2025
+    timeout-minutes: 360
+    env:
+      WORK_DIR: C:\b
+      DEPOT_TOOLS_WIN_TOOLCHAIN: "0"
+      GYP_MSVS_VERSION: "2022"
+      CEF_USE_GN: "1"
+      GN_DEFINES: 'proprietary_codecs=true ffmpeg_branding=Chrome use_cef_sandbox=true symbol_level=0 enable_nacl=false use_thin_lto=false'
+      SCCACHE_GHA_ENABLED: "true"
+      SCCACHE_IDLE_TIMEOUT: "0"
+      SCCACHE_CACHE_SIZE: "10G"
+
+    steps:
+      - name: Checkout workflow repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: x64
+
+      - name: Setup sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
+
+      - name: Check disk space and required build tools
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          New-Item -ItemType Directory -Force -Path $env:WORK_DIR | Out-Null
+          Write-Host "Available disk space:"
+          Get-PSDrive -PSProvider FileSystem
+
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+          if (-not (Test-Path $vswhere)) {
+            throw "vswhere.exe is missing. The runner must provide Visual Studio 2022."
+          }
+
+          $vsPath = & $vswhere -version "[17.13.4,18.0)" -products * `
+            -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+            -property installationPath | Select-Object -First 1
+
+          if (-not $vsPath -or -not (Test-Path $vsPath)) {
+            throw "Visual Studio 2022 C++ x64 tools were not found."
+          }
+
+          $sdkRoot = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10"
+          $sdkVersion = "10.0.28000.0"
+          $sdkInclude = Join-Path $sdkRoot "Include\$sdkVersion\um"
+
+          if (-not (Test-Path $sdkInclude)) {
+            Write-Host "Installing the official Windows SDK 10.0.28000.2270..."
+            $sdkInstaller = Join-Path $env:TEMP "winsdksetup-10.0.28000.2270.exe"
+            Invoke-WebRequest `
+              -Uri "https://go.microsoft.com/fwlink/?linkid=2370315" `
+              -OutFile $sdkInstaller
+
+            $sdkArgs = @(
+              "/features"
+              "OptionId.DesktopCPPx64"
+              "OptionId.DesktopCPPx86"
+              "OptionId.WindowsDesktopDebuggers"
+              "/q"
+              "/norestart"
+              "/ceip"
+              "off"
+            )
+            $sdkProcess = Start-Process -FilePath $sdkInstaller -ArgumentList $sdkArgs -Wait -PassThru
+            if ($sdkProcess.ExitCode -notin @(0, 3010)) {
+              throw "Windows SDK installer failed with exit code $($sdkProcess.ExitCode)."
+            }
+          }
+
+          if (-not (Test-Path $sdkInclude)) {
+            throw "Windows SDK 10.0.28000.2270 installation did not create $sdkInclude. Found SDKs: $((Get-ChildItem (Join-Path $sdkRoot 'Include') -Directory -ErrorAction SilentlyContinue).Name -join ', ')"
+          }
+
+          $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvarsall.bat"
+          if (-not (Test-Path $vcvars)) {
+            throw "vcvarsall.bat was not found: $vcvars"
+          }
+
+          "GYP_MSVS_OVERRIDE_PATH=$vsPath" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "WINDOWS_SDK_ROOT=$sdkRoot" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "WINDOWS_SDK_VERSION=$sdkVersion" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+
+          Write-Host "Visual Studio: $vsPath"
+          Write-Host "Windows SDK: $sdkVersion"
+
+      - name: Download depot_tools and CEF build script
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $wd = $env:WORK_DIR
+
+          $depotZip = Join-Path $wd "depot_tools.zip"
+          $depotDir = Join-Path $wd "depot_tools"
+          $scriptPath = Join-Path $wd "automate-git.py"
+
+          Invoke-WebRequest `
+            -Uri "https://storage.googleapis.com/chrome-infra/depot_tools.zip" `
+            -OutFile $depotZip
+
+          New-Item -ItemType Directory -Force -Path $depotDir | Out-Null
+          Expand-Archive -Path $depotZip -DestinationPath $depotDir -Force
+
+          Invoke-WebRequest `
+            -Uri "https://raw.githubusercontent.com/chromiumembedded/cef/master/tools/automate/automate-git.py" `
+            -OutFile $scriptPath
+
+          if (-not (Test-Path $scriptPath)) {
+            throw "automate-git.py download failed."
+          }
+
+          "PATH=$depotDir;$env:PATH" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build CEF 154 Release x64
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $wd = $env:WORK_DIR
+          $depotDir = Join-Path $wd "depot_tools"
+          $scriptPath = Join-Path $wd "automate-git.py"
+          $downloadDir = Join-Path $wd "source"
+
+          $env:PATH = "$depotDir;$env:PATH"
+          $env:DEPOT_TOOLS_WIN_TOOLCHAIN = "0"
+          $env:GYP_MSVS_VERSION = "2022"
+          $env:GYP_MSVS_OVERRIDE_PATH = $env:GYP_MSVS_OVERRIDE_PATH
+          $env:CEF_USE_GN = "1"
+          $env:GN_DEFINES = 'proprietary_codecs=true ffmpeg_branding=Chrome use_cef_sandbox=true symbol_level=0 enable_nacl=false use_thin_lto=false'
+          $env:WindowsSDKVersion = "$env:WINDOWS_SDK_VERSION\"
+          $env:WindowsSdkDir = "$env:WINDOWS_SDK_ROOT\"
+          $env:UCRTVersion = $env:WINDOWS_SDK_VERSION
+          $env:UniversalCRTSdkDir = "$env:WINDOWS_SDK_ROOT\"
+          $env:VSCMD_ARG_WINSDK = $env:WINDOWS_SDK_VERSION
+
+          $vcvars = Join-Path $env:GYP_MSVS_OVERRIDE_PATH "VC\Auxiliary\Build\vcvarsall.bat"
+          $bat = Join-Path $env:TEMP "cef-vcvars.bat"
+          @(
+            "@echo off"
+            "call `"$vcvars`" amd64 $env:WINDOWS_SDK_VERSION"
+            "if errorlevel 1 exit /b 1"
+            "set"
+          ) | Set-Content -Path $bat -Encoding ASCII
+
+          $vars = cmd.exe /d /c "`"$bat`""
+          if ($LASTEXITCODE -ne 0) {
+            throw "Loading the Visual Studio build environment failed."
+          }
+
+          foreach ($line in $vars) {
+            if ($line -match '^([^=]+)=(.*)$') {
+              $name = $matches[1]
+              $value = $matches[2]
+              if ($name -notin @("PROMPT", "TERM")) {
+                Set-Item -Path "Env:$name" -Value $value -ErrorAction SilentlyContinue
+              }
+            }
+          }
+
+          if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
+            throw "cl.exe is not available after loading Visual Studio."
+          }
+
+          sccache --start-server
+          python $scriptPath `
+            --download-dir="$downloadDir" `
+            --depot-tools-dir="$depotDir" `
+            --branch=8037 `
+            --x64-build `
+            --no-debug-build `
+            --no-chromium-history `
+            --force-build `
+            --build-target=cefclient `
+            --build-log-file
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "CEF 154 Release build failed with exit code $LASTEXITCODE."
+          }
+
+      - name: Build wrapper libraries (/MT and /MD)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $wd = $env:WORK_DIR
+          $distribRoot = Join-Path $wd "source\chromium\src\cef\binary_distrib"
+
+          if (-not (Test-Path $distribRoot)) {
+            throw "CEF binary distribution folder was not created: $distribRoot"
+          }
+
+          $cefDir = Get-ChildItem -Path $distribRoot -Directory |
+            Where-Object { $_.Name -like "cef_binary_*_windows64" -and $_.Name -notlike "*minimal*" } |
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -First 1
+
+          if (-not $cefDir) {
+            throw "No standard Windows x64 CEF binary distribution was found."
+          }
+
+          $cmake = Get-Command cmake.exe -ErrorAction Stop
+          $buildRoot = Join-Path $wd "wrapper_builds"
+          $wrapperRoot = Join-Path $wd "wrapper_libs"
+          New-Item -ItemType Directory -Force -Path $buildRoot, $wrapperRoot | Out-Null
+
+          foreach ($runtime in @(
+            @{ Name = "static_MT"; Value = "MultiThreaded" },
+            @{ Name = "dynamic_MD"; Value = "MultiThreadedDLL" }
+          )) {
             $buildDir = Join-Path $buildRoot $runtime.Name
 
             & $cmake.Source -S $cefDir.FullName -B $buildDir `
