@@ -146,11 +146,11 @@ jobs:
             throw "Das erforderliche SDK 10.0.28000.0 wurde nicht gefunden. CEF 154 (Branch 8037) setzt Windows SDK 10.0.28000.2270 voraus."
           }
 
-          $env:WindowsSDKVersion = "$sdkVersion\"
-          $env:WindowsSdkDir     = "$sdkRoot\"
-          $env:UCRTVersion       = $sdkVersion
+          $env:WindowsSDKVersion  = "$sdkVersion\"
+          $env:WindowsSdkDir      = "$sdkRoot\"
+          $env:UCRTVersion        = $sdkVersion
           $env:UniversalCRTSdkDir = "$sdkRoot\"
-          $env:VSCMD_ARG_WINSDK  = $sdkVersion
+          $env:VSCMD_ARG_WINSDK   = $sdkVersion
 
           echo "GYP_MSVS_OVERRIDE_PATH=$installPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           echo "WindowsSDKVersion=$sdkVersion\" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
@@ -175,7 +175,7 @@ jobs:
 
           Invoke-WebRequest -Uri "https://googleapis.com" -OutFile "$wd\dt.zip"
           Expand-Archive -Path "$wd\dt.zip" -DestinationPath "$wd\depot_tools" -Force
-          Invoke-WebRequest -Uri "https://githubusercontent.com" -OutFile "$wd\automate-git.py"
+          Invoke-WebRequest -Uri "https://bitbucket.org" -OutFile "$wd\automate-git.py"
 
       - name: Build
         shell: pwsh
@@ -207,12 +207,12 @@ jobs:
 
           Write-Host "Lade Umgebung mit SDK $sdkVersion"
 
-          $env:WindowsSDKVersion = "$sdkVersion\"
-          $env:WindowsSdkDir     = "$sdkRoot\"
-          $env:UCRTVersion       = $sdkVersion
-          $env:UniversalCRTSdkDir = "$sdkRoot\"
-          $env:VSCMD_ARG_WINSDK  = $sdkVersion
-          $env:WindowsSdkVerBinPath = "$sdkRoot\bin\$sdkVersion\"
+          $env:WindowsSDKVersion     = "$sdkVersion\"
+          $env:WindowsSdkDir         = "$sdkRoot\"
+          $env:UCRTVersion           = $sdkVersion
+          $env:UniversalCRTSdkDir    = "$sdkRoot\"
+          $env:VSCMD_ARG_WINSDK      = $sdkVersion
+          $env:WindowsSdkVerBinPath  = "$sdkRoot\bin\$sdkVersion\"
 
           $tempBat = Join-Path $env:TEMP "load_vs_env.bat"
           @"
@@ -227,8 +227,9 @@ jobs:
           $envVars = cmd /c "`"$tempBat`""
           if ($LASTEXITCODE -ne 0) {
             throw "vcvarsall.bat fehlgeschlagen (Exit $LASTEXITCODE)"
-}
-foreach ($line in $envVars) {
+          }
+
+          foreach ($line in $envVars) {
 if ($line -match '^([^=]+)=(.*)$') {
 $name  = $matches[1]
 $value = $matches[2]
@@ -237,11 +238,11 @@ Set-Item -Path "env:$name" -Value $value -ErrorAction SilentlyContinue
 }
 }
 }
-$env:WindowsSDKVersion = "$sdkVersion"
-$env:WindowsSdkDir     = "$sdkRoot"
-$env:UCRTVersion       = $sdkVersion
+$env:WindowsSDKVersion  = "$sdkVersion"
+$env:WindowsSdkDir      = "$sdkRoot"
+$env:UCRTVersion        = $sdkVersion
 $env:UniversalCRTSdkDir = "$sdkRoot"
-$env:VSCMD_ARG_WINSDK  = $sdkVersion
+$env:VSCMD_ARG_WINSDK   = $sdkVersion
 Write-Host "INCLUDE vorhanden: $($null -ne $env:INCLUDE)"
 Write-Host "cl.exe location:"
 $cl = Get-Command cl.exe -ErrorAction SilentlyContinue
@@ -271,7 +272,7 @@ $ErrorActionPreference = "Stop"
 $wd = $env:WORK_DIR
 $root = "$wd\source\chromium\src\cef\binary_distrib"
 $dir = Get-ChildItem $root -Directory |
-Where-Object { $.Name -like "cef_binarywindows64" -and $.Name -notlike "_minimal*" } |
+Where-Object { $.Name -like "cef_binarywindows64" -and $.Name -notlike "_minimal" } |
 Sort-Object LastWriteTime -Descending |
 Select-Object -First 1
 if (-not $dir) { throw "No CEF binary_distrib directory found" }
