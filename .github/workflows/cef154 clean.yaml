@@ -221,17 +221,17 @@ jobs:
           )
           $batLines | Set-Content -Path $tempBat -Encoding ASCII
 
-          $envVars = cmd /c "`"$tempBat`""
+          $envVars = cmd /c $tempBat
           if ($LASTEXITCODE -ne 0) {
             throw "vcvarsall.bat fehlgeschlagen (Exit $LASTEXITCODE)"
           }
 
           foreach ($line in $envVars) {
             if ($line -match '^([^=]+)=(.*)$') {
-              $name  = $matches[1]
-              $value = $matches[2]
-              if ($name -notin @("PROMPT", "TERM")) {
-Set-Item -Path "env:$name" -Value $value -ErrorAction SilentlyContinue
+              $varName  = $matches[1]
+              $varValue = $matches[2]
+              if ($varName -ne "PROMPT" -and $varName -ne "TERM") {
+Set-Item -Path "env:$varName" -Value $varValue -ErrorAction SilentlyContinue
 }
 }
 }
